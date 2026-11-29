@@ -30,8 +30,16 @@ test('the extra links take the kit\'s colours: the page colours only its fallbac
   }
   assert.match(sheet, /site-nav>a\.nl\{color:var\(--muted\)\}/);
   assert.match(sheet, /site-nav>a\.nl:hover\{color:var\(--accent\)\}/);
-  // The kit's extra-link hover sets no decoration, so the page's a:hover underline is cancelled here.
+  // Since hashira v3.5.1 the kit cancels the a:hover underline itself, but only while tokens.css
+  // loads: this rule keeps the nav links plain on hover when _kit/ fails to load.
   assert.match(sheet, /site-nav>a:hover\{text-decoration:none\}/);
+});
+
+// The kit colours a fallback link as the brand, --accent on hover. This site's fallback brand has
+// always stayed --ink on hover; its own colour outranks the kit's hover rule and keeps it so.
+test('the fallback brand link keeps its own --ink colour, so it does not take the kit\'s hover accent', () => {
+  const brand = /site-nav>a\.brand\{([^}]*)\}/.exec(css(''))?.[1] ?? '';
+  assert.ok(brand.split(';').includes('color:var(--ink)'), brand);
 });
 
 test('the page sets no --nav-gap of its own, so the gap is the kit\'s at every width', () => {

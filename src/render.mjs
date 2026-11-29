@@ -105,12 +105,14 @@ a:hover{text-decoration:underline}
 ul,ol{list-style:none;margin:0;padding:0}
 /* The kit's tokens.css lays out the undefined site-nav as a centred row at its own gap, so the
    slot="fallback" links (shown until the kit is ready: no script, or the kit failed to load) sit
-   where its links will, and it colours the extra links. These rules colour the fallback links.
-   The kit hides the brand span only while tokens.css is there, so the page hides it too: a page
-   whose kit failed to load would otherwise show the name twice. */
+   where its links will. It colours every fallback link as the brand (--ink, --accent on hover),
+   but Projects and Releases stand in for nav links, which are --muted: .nl keeps them so, and
+   its hover must be restated, as it outranks the kit's. The brand stays --ink on hover, as it
+   always has. The kit's rules (its no-underline hover, its hidden brand span) exist only while
+   tokens.css loads, so the page repeats those two: with _kit/ failing to load, every nav link
+   would underline on hover and the name would show twice. */
 site-nav>a.nl{color:var(--muted)}
 site-nav>a.nl:hover{color:var(--accent)}
-/* The kit's hover rule for extras sets a colour only, and the page's a:hover would underline them. */
 site-nav>a:hover{text-decoration:none}
 site-nav:not([ready])>a{white-space:nowrap}
 site-nav:not([ready])>[slot=brand]{display:none}
