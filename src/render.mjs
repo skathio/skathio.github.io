@@ -103,14 +103,16 @@ body{margin:0;background:var(--canvas,Canvas);color:var(--ink,CanvasText);font:1
 a{color:inherit;text-decoration:none}
 a:hover{text-decoration:underline}
 ul,ol{list-style:none;margin:0;padding:0}
-/* The kit's tokens.css holds the undefined site-nav's box, and its slotted links get the kit's
-   colour, hover and focus. These rules lay out the slot="fallback" links, shown only until the kit
-   is ready (no script, or the kit failed to load), at the kit's own gap so they sit where its links
-   will; the brand span waits for the kit's brand link. */
-/* The page's own a{color:inherit} outranks the kit's ::slotted(a) colour, so the links state it again. */
-site-nav>a{color:var(--muted)}
-site-nav>a:hover{color:var(--accent);text-decoration:none}
-site-nav:not([ready])>a{margin-right:var(--nav-gap,28px);white-space:nowrap}
+/* The kit's tokens.css lays out the undefined site-nav as a centred row at its own gap, so the
+   slot="fallback" links (shown until the kit is ready: no script, or the kit failed to load) sit
+   where its links will, and it colours the extra links. These rules colour the fallback links.
+   The kit hides the brand span only while tokens.css is there, so the page hides it too: a page
+   whose kit failed to load would otherwise show the name twice. */
+site-nav>a.nl{color:var(--muted)}
+site-nav>a.nl:hover{color:var(--accent)}
+/* The kit's hover rule for extras sets a colour only, and the page's a:hover would underline them. */
+site-nav>a:hover{text-decoration:none}
+site-nav:not([ready])>a{white-space:nowrap}
 site-nav:not([ready])>[slot=brand]{display:none}
 site-nav>a.brand{display:inline-flex;gap:8px;align-items:center;vertical-align:middle;color:var(--ink);font-weight:800}
 site-nav>[slot=brand]{display:flex;gap:8px;align-items:center}
