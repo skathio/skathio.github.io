@@ -65,69 +65,97 @@ function stripComment(line) {
   return line;
 }
 
-// The `updates` list as [{ ecosystem, dirs }], or null when it cannot be read with certainty.
-// Reads block style only, the style GitHub's docs and every repo here use.
-export function parseUpdates(text) {
+// The lines of the `updates` list as { indent, body }, comments and blanks dropped, or null when
+// the file is not one this reader follows.
+function updatesLines(text) {
   if (typeof text !== 'string' || text.length > MAX_BYTES) return null;
   const lines = text.split(/\r?\n/).map(stripComment).filter((l) => l.trim() !== '');
   if (lines.some((l) => /^\s*\t/.test(l) || /^(---|\.\.\.)\s*$/.test(l))) return null;
   const start = lines.findIndex((l) => /^updates:\s*$/.test(l));
   if (start < 0 || lines.slice(0, start).some((l) => /^updates\s*:/.test(l))) return null;
-  const items = [];
-  let itemIndent = -1;
-  let keyIndent = -1;
-  let item = null;
-  let listKey = null; // the key whose "- x" lines are being read, at keyIndent
+  const out = [];
   for (const line of lines.slice(start + 1)) {
-    const indent = line.length - line.trimStart().length;
     const body = line.trim();
+    const indent = line.length - line.trimStart().length;
     // The next top-level key ends the list; YAML allows the list's own "- " at column 0.
     if (indent === 0 && !body.startsWith('- ')) break;
-    if (itemIndent < 0) itemIndent = indent;
-    let rest = body;
-    if (indent === itemIndent) {
-      if (!body.startsWith('- ')) return null;
-      item = {};
-      items.push(item);
-      listKey = null;
-      rest = body.slice(2);
-      keyIndent = indent + 2 + (rest.length - rest.trimStart().length);
-      rest = rest.trimStart();
-    } else if (indent < itemIndent || !item) {
-      return null;
-    } else if (indent !== keyIndent) {
-      if (listKey && indent > keyIndent && body.startsWith('- ')) {
-        const v = scalar(body.slice(2));
-        if (v === undefined) return null;
-        item[listKey].push(v);
-      }
-      continue; // deeper lines belong to keys this reader does not need
-    }
-    const kv = /^([A-Za-z-]+):(?:\s+(.*))?$/.exec(rest);
-    if (!kv) return null;
-    const [, key, value = ''] = kv;
-    listKey = null;
-    if (key === 'package-ecosystem' || key === 'directory') {
-      const v = scalar(value);
-      if (v === undefined || key in item) return null;
-      item[key] = v;
-    } else if (key === 'directories') {
-      if (key in item) return null;
-      if (value.trim() === '') { item[key] = []; listKey = key; } else {
-        const list = flowList(value);
-        if (!list) return null;
-        item[key] = list;
-      }
-    }
-  }
-  if (!items.length) return null;
-  const out = [];
-  for (const it of items) {
-    const dirs = [...(it.directory !== undefined ? [it.directory] : []), ...(it.directories ?? [])];
-    if (!it['package-ecosystem'] || !dirs.length) return null;
-    out.push({ ecosystem: it['package-ecosystem'], dirs });
+    out.push({ indent, body });
   }
   return out;
+}
+
+// The list's items, each as its key lines at one indent, with the "- " taken off the first.
+// A deeper line stays with its item for a "directories" list; null when the shape is not a list.
+function splitItems(lines) {
+  if (!lines.length) return null;
+  const itemIndent = lines[0].indent;
+  const items = [];
+  for (const { indent, body } of lines) {
+    if (indent < itemIndent) return null;
+    if (indent > itemIndent) { items.at(-1)?.push({ indent, body }); continue; }
+    if (!body.startsWith('- ')) return null;
+    const rest = body.slice(2);
+    items.push([{ indent: indent + 2 + rest.length - rest.trimStart().length, body: rest.trimStart() }]);
+  }
+  return items;
+}
+
+// Sets one key the reader needs; false when its value cannot be read with certainty.
+function setKey(item, key, value) {
+  if (key in item) return false;
+  if (key === 'directories') {
+    item[key] = value.trim() === '' ? [] : flowList(value);
+    return item[key] !== undefined;
+  }
+  item[key] = scalar(value);
+  return item[key] !== undefined;
+}
+
+const NEEDED = new Set(['package-ecosystem', 'directory', 'directories']);
+
+// The item's ecosystem and directories, or null when one is missing or unreadable.
+function itemResult(item) {
+  const dirs = [...(item.directory !== undefined ? [item.directory] : []), ...(item.directories ?? [])];
+  if (!item['package-ecosystem'] || !dirs.length || dirs.includes(undefined)) return null;
+  return { ecosystem: item['package-ecosystem'], dirs };
+}
+
+// Reads one line at the item's key indent into item; false when it is not a "key: value" line or
+// a needed value is unreadable. Returns the key whose "- x" lines follow, or null.
+function readKeyLine(item, body) {
+  const kv = /^([A-Za-z-]+):(?:\s+(.*))?$/.exec(body);
+  if (!kv) return false;
+  const [, key, value = ''] = kv;
+  if (NEEDED.has(key) && !setKey(item, key, value)) return false;
+  return key === 'directories' && value.trim() === '' ? key : null;
+}
+
+// One item's ecosystem and directories, or null. Deeper lines belong to keys this reader does
+// not need, unless they list directories.
+function readItem(lines) {
+  const keyIndent = lines[0].indent;
+  const item = {};
+  let listKey = null;
+  for (const { indent, body } of lines) {
+    if (indent < keyIndent) return null;
+    if (indent === keyIndent) {
+      listKey = readKeyLine(item, body);
+      if (listKey === false) return null;
+    } else if (listKey && body.startsWith('- ')) {
+      item[listKey].push(scalar(body.slice(2)));
+    }
+  }
+  return itemResult(item);
+}
+
+// The `updates` list as [{ ecosystem, dirs }], or null when it cannot be read with certainty.
+// Reads block style only, the style GitHub's docs and every repo here use.
+export function parseUpdates(text) {
+  const lines = updatesLines(text);
+  const items = lines && splitItems(lines);
+  if (!items) return null;
+  const out = items.map(readItem);
+  return out.includes(null) ? null : out;
 }
 
 // The repo's configured updates on its default branch, or null when they cannot be known.
