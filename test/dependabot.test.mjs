@@ -1,12 +1,14 @@
 // Dependabot update failures on /ci/: when one clears. A failed update clears when a later run for
 // the same ecosystem and directory passes, or when the repo's .github/dependabot.yml no longer
-// lists that ecosystem and directory, because that job never runs again. Every doubt about the
+// lists that ecosystem and directory and the directory is gone from the repo, because then no
+// job, version or security, runs there again. Security updates need no config entry, so a
+// directory that still exists keeps its row. Every doubt about the
 // config keeps the row. The cases come from rogue on 30 Nov 2026: its docs-site/ was removed with
 // its npm entry, and the failed "npm_and_yarn in /docs-site for vite" update stayed on the page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { collectRuns } from '../src/collect.mjs';
-import { parseUpdates, stillConfigured, normDir } from '../src/dependabot.mjs';
+import { parseUpdates, stillConfigured, normDir, dirsGone } from '../src/dependabot.mjs';
 
 const ORG = 'skathio';
 const PATH = 'dynamic/dependabot/dependabot-updates';
@@ -63,8 +65,9 @@ const ROGUE_RUNS = () => [
 const file = (text) => ({ encoding: 'base64', content: Buffer.from(text).toString('base64') });
 
 // config: the dependabot.yml answer (a string, an answer object, an Error to throw, or undefined
-// for a 404); yaml: the same for dependabot.yaml.
-async function read(runs, { config, yaml } = {}) {
+// for a 404); yaml: the same for dependabot.yaml; present: the repo paths that exist (any other
+// is a 404), or an Error every directory lookup throws.
+async function read(runs, { config, yaml, present = [] } = {}) {
   const paths = [];
   const answer = (a) => {
     if (a instanceof Error) throw a;
@@ -77,6 +80,8 @@ async function read(runs, { config, yaml } = {}) {
       if (p.includes('/actions/runs?')) return { total_count: runs.length, workflow_runs: runs };
       if (p === CONFIG) return answer(config);
       if (p === CONFIG_YAML) return answer(yaml);
+      if (present instanceof Error) throw present;
+      if (present.some((d) => p === `/repos/${ORG}/rogue/contents/${d}`)) return [];
       if (allow404) return null;
       throw new Error(`no answer for ${p}`);
     },
@@ -125,11 +130,37 @@ test('the root spelt "/." in a run and "/" in the config is the same directory',
   assert.deepEqual((await read([run(31, 'github_actions in / for actions/checkout - Update #10', 'success'), ...failed], { config: ROGUE_NOW })).failing, [], 'one group');
 });
 
-test('a multi-directory job stays while any of its directories is configured', async () => {
-  const failed = [run(30, 'nuget in /, /bench/Rogue.Bench for MinVer - Update #1')];
-  assert.equal((await read(failed, { config: ROGUE_NOW })).failing.length, 1);
+test('a multi-directory job stays while any of its directories is configured or still there', async () => {
   const npmOnly = 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n';
-  assert.deepEqual((await read(failed, { config: npmOnly })).failing, []);
+  const withRoot = [run(30, 'nuget in /, /bench/Rogue.Bench for MinVer - Update #1')];
+  assert.equal((await read(withRoot, { config: ROGUE_NOW })).failing.length, 1);
+  assert.equal((await read(withRoot, { config: npmOnly })).failing.length, 1, 'the root always exists');
+  const subdirs = [run(30, 'nuget in /bench/A, /bench/B for MinVer - Update #1')];
+  assert.deepEqual((await read(subdirs, { config: npmOnly })).failing, [], 'both gone');
+  assert.equal((await read(subdirs, { config: npmOnly, present: ['bench/B'] })).failing.length, 1, 'one still there');
+});
+
+test('a failed security update in an unconfigured directory that still exists stays: security updates need no config entry', async () => {
+  const lodash = [run(30, 'npm_and_yarn in /. for lodash - Update #1')];
+  assert.equal((await read(lodash, { config: ROGUE_NOW })).failing.length, 1);
+  assert.equal((await read(ROGUE_RUNS(), { config: ROGUE_NOW, present: ['docs-site'] })).failing.length, 1, 'docs-site unlisted but back');
+});
+
+test('a directory lookup that fails counts as present', async () => {
+  assert.equal((await read(ROGUE_RUNS(), { config: ROGUE_NOW, present: new Error('HTTP 500') })).failing.length, 1);
+});
+
+test('dirsGone looks up each directory once, encoded, and refuses names it cannot look up safely', async () => {
+  const paths = [];
+  const client = { json: async (p) => { paths.push(p); return null; } };
+  assert.equal(await dirsGone(client, ORG, 'rogue', ['/docs-site', '/a/@b+c']), true);
+  assert.deepEqual(paths, [`/repos/${ORG}/rogue/contents/docs-site`, `/repos/${ORG}/rogue/contents/a/%40b%2Bc`]);
+  for (const dirs of [[], ['/'], ['/a/../b'], ['/a/./b'], ['/a b'], ['/a?x=1'], ['/a#b'], ['/a%2e'], ['//a'], [`/${'a'.repeat(256)}`], Array.from({ length: 11 }, (_, i) => `/d${i}`), null, 'docs-site']) {
+    paths.length = 0;
+    assert.equal(await dirsGone(client, ORG, 'rogue', dirs), false, JSON.stringify(dirs));
+    assert.ok(!paths.some((p) => /\.\.|[ ?#%]/.test(p)), JSON.stringify(paths));
+  }
+  assert.equal(await dirsGone(client, ORG, 'rogue', Array.from({ length: 10 }, (_, i) => `/d${i}`)), true, 'ten is the limit');
 });
 
 test('directories lists and globs count as configured', async () => {
@@ -161,6 +192,9 @@ for (const [label, opts] of [
   ['updates is a flow list', { config: 'version: 2\nupdates: [{package-ecosystem: npm, directory: /}]\n' }],
   ['the file is indented with tabs', { config: 'version: 2\nupdates:\n\t- package-ecosystem: npm\n\t  directory: /\n' }],
   ['the file holds several documents', { config: 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n---\nupdates:\n' }],
+  ['updates is given twice (YAML keeps the last)', { config: 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /a\nupdates:\n  - package-ecosystem: npm\n    directory: /docs-site\n' }],
+  ['a directory value continues on a deeper line', { config: 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /docs\n      -site\n' }],
+  ['a line sits between the item and its keys', { config: 'version: 2\nupdates:\n  - package-ecosystem: npm\n   directory: /docs-site\n' }],
   ['a key is given twice', { config: 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    directory: /x\n' }],
 ]) {
   test(`a failed update is kept when ${label}`, async () => {

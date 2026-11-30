@@ -4,12 +4,13 @@
 //
 // A failure is resolved when a later run of the same workflow on the default branch passes, so
 // there is no age cutoff. A failed Dependabot update is also resolved once the repo's
-// dependabot.yml no longer lists its ecosystem and directory: that job never runs again. Pull request runs and runs from other repositories never
+// dependabot.yml no longer lists its ecosystem and directory and the directory is gone from the
+// repo: that job never runs again. Pull request runs and runs from other repositories never
 // count: they say nothing about the default branch. Names are untrusted: they are cut here and
 // escaped again in render.
 
 import { cut, visible } from './pulls.mjs';
-import { dependabotUpdates, normDir, stillConfigured } from './dependabot.mjs';
+import { dependabotUpdates, dirsGone, normDir, stillConfigured } from './dependabot.mjs';
 
 const RUN_LIMIT = 100;
 const EVENTS = new Set(['push', 'schedule', 'workflow_dispatch', 'repository_dispatch', 'dynamic', 'workflow_run', 'release']);
@@ -122,6 +123,11 @@ function groupRuns(runs, org, repo) {
 // Dynamic runs have no workflow file, so the workflow list cannot speak for them.
 const hasFile = (group) => group[0].run.event !== 'dynamic';
 
+// A failed Dependabot update that can never run again: its ecosystem and directory are not in the
+// config, and its directories are gone from the repo.
+const deadUpdate = async ({ client, org, repo }, updates, job) => Boolean(job)
+  && !stillConfigured(updates, job) && dirsGone(client, org, repo, job.dirs);
+
 // The workflow list and the Dependabot config are read only when a group they speak for is
 // failing, so a green repo costs no read.
 async function failingRows({ client, org, repo, warn }, runs) {
@@ -129,9 +135,12 @@ async function failingRows({ client, org, repo, warn }, runs) {
   const failing = groups.filter((g) => failuresSincePass(g).length);
   const live = failing.some(hasFile) ? await liveWorkflows(client, org, repo) : null;
   const updates = failing.some((g) => dependabotJob(g[0].run)) ? await dependabotUpdates(client, org, repo) : null;
-  const shown = failing
-    .filter((g) => !live || !hasFile(g) || live.has(g[0].run.path))
-    .filter((g) => !updates || stillConfigured(updates, dependabotJob(g[0].run)));
+  const shown = [];
+  for (const g of failing) {
+    if (live && hasFile(g) && !live.has(g[0].run.path)) continue;
+    if (updates && await deadUpdate({ client, org, repo }, updates, dependabotJob(g[0].run))) continue;
+    shown.push(g);
+  }
   return shown.map((g) => failingRow(g, org, repo, warn)).filter(Boolean);
 }
 

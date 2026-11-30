@@ -72,7 +72,8 @@ function updatesLines(text) {
   const lines = text.split(/\r?\n/).map(stripComment).filter((l) => l.trim() !== '');
   if (lines.some((l) => /^\s*\t/.test(l) || /^(---|\.\.\.)\s*$/.test(l))) return null;
   const start = lines.findIndex((l) => /^updates:\s*$/.test(l));
-  if (start < 0 || lines.slice(0, start).some((l) => /^updates\s*:/.test(l))) return null;
+  // A second `updates` key replaces the first in YAML: which one wins is not this reader's call.
+  if (start < 0 || lines.filter((l) => /^updates\s*:/.test(l)).length !== 1) return null;
   const out = [];
   for (const line of lines.slice(start + 1)) {
     const body = line.trim();
@@ -121,13 +122,16 @@ function itemResult(item) {
 }
 
 // Reads one line at the item's key indent into item; false when it is not a "key: value" line or
-// a needed value is unreadable. Returns the key whose "- x" lines follow, or null.
+// a needed value is unreadable. Returns what the deeper lines after it may be: 'list' for a
+// directories list, 'none' after a needed one-line value (a deeper line would continue it, so
+// the value is unknown), 'any' after a key this reader does not need.
 function readKeyLine(item, body) {
   const kv = /^([A-Za-z-]+):(?:\s+(.*))?$/.exec(body);
   if (!kv) return false;
   const [, key, value = ''] = kv;
-  if (NEEDED.has(key) && !setKey(item, key, value)) return false;
-  return key === 'directories' && value.trim() === '' ? key : null;
+  if (!NEEDED.has(key)) return 'any';
+  if (!setKey(item, key, value)) return false;
+  return key === 'directories' && value.trim() === '' ? 'list' : 'none';
 }
 
 // One item's ecosystem and directories, or null. Deeper lines belong to keys this reader does
@@ -135,15 +139,13 @@ function readKeyLine(item, body) {
 function readItem(lines) {
   const keyIndent = lines[0].indent;
   const item = {};
-  let listKey = null;
+  let deeper = 'any';
   for (const { indent, body } of lines) {
     if (indent < keyIndent) return null;
-    if (indent === keyIndent) {
-      listKey = readKeyLine(item, body);
-      if (listKey === false) return null;
-    } else if (listKey && body.startsWith('- ')) {
-      item[listKey].push(scalar(body.slice(2)));
-    }
+    if (indent === keyIndent) deeper = readKeyLine(item, body);
+    else if (deeper === 'list' && body.startsWith('- ')) item.directories.push(scalar(body.slice(2)));
+    else if (deeper !== 'any') return null;
+    if (deeper === false) return null;
   }
   return itemResult(item);
 }
@@ -176,6 +178,27 @@ export async function dependabotUpdates(client, org, repo) {
 }
 
 const GLOB = /[*?[\]{}]/;
+const SEGMENT = /^[A-Za-z0-9._@+-]{1,255}$/;
+const MAX_DIRS = 10;
+
+// True only when every directory the job names is gone from the default branch: no update job,
+// version or security, can run there again. Security updates run without a config entry, so an
+// unlisted directory that still exists keeps its row. The root always exists. Any name this
+// cannot look up safely, or a failed read, counts as present.
+export async function dirsGone(client, org, repo, dirs) {
+  if (!Array.isArray(dirs) || !dirs.length || dirs.length > MAX_DIRS) return false;
+  for (const dir of dirs) {
+    const segments = String(dir).split('/').slice(1);
+    if (dir === '/' || !segments.every((s) => SEGMENT.test(s) && s !== '.' && s !== '..')) return false;
+    try {
+      const res = await client.json(`/repos/${org}/${repo}/contents/${segments.map(encodeURIComponent).join('/')}`, { allow404: true });
+      if (res !== null) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
 
 // False only when the config is known and lists none of the job's directories for its ecosystem.
 export function stillConfigured(updates, job) {
