@@ -147,9 +147,9 @@ test('a count per status shows above the table', () => {
   }
 });
 
-test('the page says when the data was read: As of <date and time> UTC, rebuilt hourly', () => {
+test('the page says when the data was read, and that GitHub can delay the hourly rebuild', () => {
   const { prs } = build({ pulls: [row()], readAt: '2026-11-24T09:05:00Z' });
-  const m = /As of (.+?) UTC\s*, rebuilt hourly/.exec(text(prs));
+  const m = /As of (.+?) UTC\s*\. Rebuilt on an hourly GitHub schedule, which GitHub can delay by hours, and after a project release\./.exec(text(prs));
   assert.ok(m, 'as-of line');
   assert.match(m[1], /2026/);
   assert.match(m[1], /\b0?9[:.]05\b/);
@@ -174,7 +174,7 @@ test('a failed read shows the could-not-be-read message with no table, and the h
   assert.match(m[1], /\b0?9[:.]05\b/);
   assert.ok(!/<table\b/.test(prs));
   assert.ok(!text(prs).includes('No open pull requests.'));
-  assert.ok(!/As of .+ rebuilt hourly/.test(text(prs)), 'no as-of line for data that was not read');
+  assert.ok(!/As of .+ Rebuilt on/.test(text(prs)), 'no as-of line for data that was not read');
   assert.match(home, /<\/html>/);
 });
 
@@ -268,16 +268,21 @@ test('a malformed PR response still builds the homepage, with one warning and th
 });
 
 // Runs brand/local-time.js against a stand-in DOM, in a child process because Date formatting
-// follows TZ, which is fixed per process. Returns each time element's text afterwards.
-function runLocalTime(times, tz) {
+// follows TZ, which is fixed per process. Returns each time element's text afterwards, with the age
+// the script puts after it, read at the clock time now (an ISO string) when given.
+function runLocalTime(times, tz, { now, age = false } = {}) {
   const src = fs.readFileSync(path.join(ROOT, 'brand', 'local-time.js'), 'utf8');
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
-    const nodes = ${JSON.stringify(times)}.map((dt) => ({ textContent: 'UTC text', getAttribute: (n) => (n === 'datetime' ? dt : null) }));
+    ${now ? `Date.now = () => ${Date.parse(now)};` : ''}
+    const after = [];
+    const parentNode = { insertBefore: (node, next) => { after[next.i] = node.textContent; } };
+    const nodes = ${JSON.stringify(times)}.map((dt, i) => ({ i, textContent: 'UTC text', parentNode, nextSibling: { i }, hasAttribute: (n) => n === 'data-age' && ${age}, getAttribute: (n) => (n === 'datetime' ? dt : null) }));
+    globalThis.document = { createTextNode: (t) => ({ textContent: t }) };
     let ready;
-    globalThis.document = { addEventListener: (_, fn) => { ready = fn; }, querySelectorAll: (q) => (q === 'time[data-local]' ? nodes : []) };
+    Object.assign(globalThis.document, { addEventListener: (_, fn) => { ready = fn; }, querySelectorAll: (q) => (q === 'time[data-local]' ? nodes : []) });
     new Function(${JSON.stringify(src)})();
     ready();
-    console.log(JSON.stringify(nodes.map((n) => n.textContent)));
+    console.log(JSON.stringify(nodes.map((n, i) => n.textContent + (after[i] ?? ''))));
   `], { env: { ...process.env, TZ: tz }, encoding: 'utf8' });
   assert.equal(child.status, 0, child.stderr);
   return JSON.parse(child.stdout);
@@ -285,7 +290,7 @@ function runLocalTime(times, tz) {
 
 test('both PR page times carry their instant for the browser to show in local time, and the page loads the script', () => {
   const { prs } = build({ pulls: [row()], readAt: '2026-11-24T09:05:00Z' });
-  assert.match(prs, /As of <time datetime="2026-11-24T09:05:00\.000Z" data-local>/);
+  assert.match(prs, /As of <time datetime="2026-11-24T09:05:00\.000Z" data-local data-age>/);
   assert.match(prs, /<script src="\.\.\/brand\/local-time\.js" defer><\/script>/);
   const failed = build({ pulls: null, readAt: '2026-11-24T09:05:00Z' }).prs;
   assert.match(failed, /could not be read at <time datetime="2026-11-24T09:05:00\.000Z" data-local>/);
@@ -298,4 +303,19 @@ test('local-time.js shows the read time in the visitor zone, and leaves a bad da
   assert.equal(bad, 'UTC text');
   const [tokyo] = runLocalTime(['2026-11-24T20:05:00.000Z'], 'Asia/Tokyo');
   assert.match(tokyo, /^25 Nov 2026, 05:05 /, 'the date moves with the zone');
+});
+
+test('local-time.js puts the age after a data-age time, at the visitor\'s clock, and only there', () => {
+  const at = '2026-11-30T09:52:00.000Z';
+  const ages = (now) => runLocalTime([at], 'UTC', { now, age: true })[0].replace(/^.*?UTC/, '');
+  assert.equal(ages('2026-11-30T19:45:00Z'), ' (9 hours ago)', 'the 30 Nov case: a page read at 09:52 seen at 19:45');
+  assert.equal(ages('2026-11-30T09:52:30Z'), ' (just now)');
+  assert.equal(ages('2026-11-30T09:53:00Z'), ' (1 minute ago)');
+  assert.equal(ages('2026-11-30T10:51:00Z'), ' (59 minutes ago)');
+  assert.equal(ages('2026-11-30T10:52:00Z'), ' (1 hour ago)');
+  assert.equal(ages('2026-12-02T09:51:00Z'), ' (47 hours ago)');
+  assert.equal(ages('2026-12-02T09:52:00Z'), ' (2 days ago)');
+  assert.equal(ages('2026-11-30T09:00:00Z'), '', 'a clock behind the build time shows no age');
+  assert.equal(runLocalTime([at], 'UTC', { now: '2026-11-30T19:45:00Z' })[0].includes('ago'), false, 'no data-age, no age');
+  assert.equal(runLocalTime(['not a date'], 'UTC', { now: '2026-11-30T19:45:00Z', age: true })[0], 'UTC text');
 });

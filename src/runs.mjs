@@ -3,11 +3,13 @@
 // and re-exports through it.
 //
 // A failure is resolved when a later run of the same workflow on the default branch passes, so
-// there is no age cutoff. Pull request runs and runs from other repositories never
+// there is no age cutoff. A failed Dependabot update is also resolved once the repo's
+// dependabot.yml no longer lists its ecosystem and directory: that job never runs again. Pull request runs and runs from other repositories never
 // count: they say nothing about the default branch. Names are untrusted: they are cut here and
 // escaped again in render.
 
 import { cut, visible } from './pulls.mjs';
+import { dependabotUpdates, normDir, stillConfigured } from './dependabot.mjs';
 
 const RUN_LIMIT = 100;
 const EVENTS = new Set(['push', 'schedule', 'workflow_dispatch', 'repository_dispatch', 'dynamic', 'workflow_run', 'release']);
@@ -54,13 +56,23 @@ function counted(run, org, repo) {
 }
 
 // Each Dependabot ecosystem runs on one dynamic path, told apart only by name: "<ecosystem> in
-// <dir>", then " for <packages>" when the job updates named packages, then " - Update #<n>". The
-// packages and the number change from run to run, so a later pass of the same ecosystem and
-// directory must land in the same group to clear its failure.
-const dependabotKey = (name) => name.replace(/ - Update #\d+$/, '').replace(/^(\S+ in \S+) for .*$/, '$1');
-const groupKey = (run) => (run.event === 'dynamic'
-  ? `${run.path}\n${typeof run.name === 'string' ? dependabotKey(run.name) : ''}`
-  : run.path);
+// <dir>[, <dir>...]", then " for <packages>" when the job updates named packages, then
+// " - Update #<n>". The packages and the number change from run to run, and the root is spelt both
+// "/" and "/.", so a later pass of the same ecosystem and directory must land in the same group to
+// clear its failure.
+const DEPENDABOT_PATH = 'dynamic/dependabot/dependabot-updates';
+const DEPENDABOT_NAME = /^(\S+) in (.+?)(?: for .*)?(?: - Update #\d+)?$/;
+function dependabotJob(run) {
+  if (run.path !== DEPENDABOT_PATH || typeof run.name !== 'string') return null;
+  const m = DEPENDABOT_NAME.exec(run.name);
+  return m ? { ecosystem: m[1], dirs: m[2].split(', ').map(normDir) } : null;
+}
+const groupKey = (run) => {
+  if (run.event !== 'dynamic') return run.path;
+  const job = dependabotJob(run);
+  if (job) return `${run.path}\n${job.ecosystem} in ${job.dirs.join(', ')}`;
+  return `${run.path}\n${typeof run.name === 'string' ? run.name.replace(/ - Update #\d+$/, '') : ''}`;
+};
 
 // A group's failures since its last pass (newest first), skipping runs with no verdict. Empty
 // when its newest verdict is a pass, or when it has no failure at all.
@@ -110,11 +122,16 @@ function groupRuns(runs, org, repo) {
 // Dynamic runs have no workflow file, so the workflow list cannot speak for them.
 const hasFile = (group) => group[0].run.event !== 'dynamic';
 
-// The workflow list is read only when a file's workflow is failing, so a green repo costs no read.
+// The workflow list and the Dependabot config are read only when a group they speak for is
+// failing, so a green repo costs no read.
 async function failingRows({ client, org, repo, warn }, runs) {
   const groups = groupRuns(runs, org, repo);
-  const live = groups.some((g) => hasFile(g) && failuresSincePass(g).length) ? await liveWorkflows(client, org, repo) : null;
-  const shown = live ? groups.filter((g) => !hasFile(g) || live.has(g[0].run.path)) : groups;
+  const failing = groups.filter((g) => failuresSincePass(g).length);
+  const live = failing.some(hasFile) ? await liveWorkflows(client, org, repo) : null;
+  const updates = failing.some((g) => dependabotJob(g[0].run)) ? await dependabotUpdates(client, org, repo) : null;
+  const shown = failing
+    .filter((g) => !live || !hasFile(g) || live.has(g[0].run.path))
+    .filter((g) => !updates || stillConfigured(updates, dependabotJob(g[0].run)));
   return shown.map((g) => failingRow(g, org, repo, warn)).filter(Boolean);
 }
 

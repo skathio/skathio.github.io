@@ -3,7 +3,7 @@
 // public project is dropped, and so is one whose link is not exactly that repo's run page on
 // GitHub. Text is escaped.
 
-import { esc, formatTime, timeline, top } from './render.mjs';
+import { asOfNote, esc, formatTime, timeline, top } from './render.mjs';
 
 const RUN_URL = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/actions\/runs\/([1-9]\d*)$/;
 const runUrl = (r, org) => {
@@ -24,7 +24,7 @@ function ciBody(runs, readAt, names, org) {
   if (!Array.isArray(runs?.failing) || !Array.isArray(runs.unread)) return `<p class="empty">Workflow runs could not be read at ${formatTime(readAt)}.</p>`;
   const rows = runs.failing.filter((r) => names.has(r?.repo) && runUrl(r, org));
   const unread = runs.unread.filter((repo) => names.has(repo));
-  const asOf = `<p class="note">As of ${formatTime(readAt)}, rebuilt hourly.</p>`;
+  const asOf = asOfNote(readAt);
   // An unread repo may be failing, so the page names it first and never claims all is clear.
   const note = unread.length
     ? `<p class="note">The workflow runs of ${unread.map((repo) => `<b>${esc(repo)}</b>`).join(', ')} could not be read, so their failures are not shown.</p>\n`
@@ -45,7 +45,7 @@ export function renderCiPage({ org, projects, runs, readAt }) {
   return `${top({ org, title: `CI · ${org}`, description: `Unresolved workflow failures on the default branches of the projects by ${org}.`, up: '../', hasReleases: Boolean(timeline(projects)), current: 'ci' })}
 <div class="wrap">
 <section id="ci" class="first"><p class="eyebrow">CI</p><h2>Failing on the default branch</h2>
-<p class="sub">Workflows in the public projects on the <a href="../">homepage</a> that failed on the default branch and have not passed since, from the last 100 runs. Pull request runs are left out. A cancelled or skipped run does not clear a failure; only a passing run does.</p>
+<p class="sub">Workflows in the public projects on the <a href="../">homepage</a> that failed on the default branch and have not passed since, from the last 100 runs. Pull request runs are left out. A cancelled or skipped run does not clear a failure; only a passing run does, or, for a Dependabot update, its directory leaving dependabot.yml.</p>
 ${ciBody(runs, readAt, names, org)}
 </section>
 <footer><p>${esc(org)} · Read from GitHub at build time · <a href="../">Back to the homepage</a></p></footer>

@@ -260,13 +260,18 @@ ${releases}
 const PR_STATUS_CLASS = new Map([['Needs attention', 'bad'], ['Ready to merge', 'ok'], ['Ready for review', 'rev'], ['Waiting', 'wait'], ['No CI', 'none']]);
 const PR_LIMIT = 100;
 
+// When the data was read, and how fresh it can be. GitHub runs the hourly schedule late, by hours
+// at times, so the page states the read time and says so rather than promise an hour.
+// local-time.js adds the age ("10 hours ago") in the browser, where the visitor's clock is.
+export const asOfNote = (readAt) => `<p class="note">As of ${formatTime(readAt, { age: true })}. Rebuilt on an hourly GitHub schedule, which GitHub can delay by hours, and after a project release.</p>`;
+
 // "24 Nov 2026, 09:05 UTC", like formatDate. A static page cannot know the visitor's zone, so
 // brand/local-time.js rewrites it in the browser; without script the UTC time is still correct.
-export const formatTime = (iso) => {
+export const formatTime = (iso, { age = false } = {}) => {
   const t = Date.parse(iso ?? '');
   return Number.isNaN(t)
     ? 'an unknown time'
-    : `<time datetime="${esc(new Date(t).toISOString())}" data-local>${esc(formatDate(iso))}, ${new Date(t).toISOString().slice(11, 16)} UTC</time>`;
+    : `<time datetime="${esc(new Date(t).toISOString())}" data-local${age ? ' data-age' : ''}>${esc(formatDate(iso))}, ${new Date(t).toISOString().slice(11, 16)} UTC</time>`;
 };
 
 function prRow(r, names) {
@@ -282,7 +287,7 @@ function prRow(r, names) {
 function prBody(pulls, total, readAt, names) {
   if (!Array.isArray(pulls)) return `<p class="empty">Pull request status could not be read at ${formatTime(readAt)}.</p>`;
   const rows = pulls.filter((r) => names.has(r?.repo));
-  const asOf = `<p class="note">As of ${formatTime(readAt)}, rebuilt hourly.</p>`;
+  const asOf = asOfNote(readAt);
   // Past the limit the note shows even with no row left, so an empty page never reads as complete.
   const more = Number.isSafeInteger(total) && total > PR_LIMIT ? `<p class="note">Showing the first ${PR_LIMIT} of ${total} open pull requests.</p>\n` : '';
   if (!rows.length) return `${asOf}\n${more}<p class="empty">No open pull requests.</p>`;

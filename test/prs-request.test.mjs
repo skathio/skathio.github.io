@@ -53,7 +53,7 @@ test('a PR read handed to writeSite as null or without a list is the could-not-b
 
 test('a PR read with no read time falls back to the build time', () => {
   const html = prsPage({ prs: { pulls: [], total: 0 } });
-  assert.match(html, /As of <time datetime="2026-11-24T09:05:00.000Z" data-local>24 Nov 2026, 09:05 UTC<\/time>, rebuilt hourly\./);
+  assert.match(html, /As of <time datetime="2026-11-24T09:05:00.000Z" data-local data-age>24 Nov 2026, 09:05 UTC<\/time>\. Rebuilt on an hourly GitHub schedule, which GitHub can delay by hours, and after a project release\./);
 });
 
 test('collectPulls with no projects, or projects of the wrong type, lists nothing and does not throw', async () => {
