@@ -8,6 +8,8 @@
 #                             the org.
 #   - push to main          : a change to the homepage itself.
 #   - schedule (hourly)     : picks up new repos, releases, manifest edits and open PRs without a ping.
+#                             GitHub runs it late, by hours at times, so the pages state their read
+#                             time and age rather than promise an hour.
 #   - repository_dispatch   : `project-released` (after a release) or `project-updated` (after a
 #                             manifest or image change), sent by a project repo so its tile
 #                             updates within minutes. Both only mean "rebuild".

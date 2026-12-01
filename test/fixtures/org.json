@@ -226,7 +226,8 @@
     "broken-js/.github/homepage.json": "{\"listed\": false,}",
     "stringly-js/.github/homepage.json": {
       "listed": "false"
-    }
+    },
+    "rogue/.github/dependabot.yml": "version: 2\nupdates:\n  - package-ecosystem: \"github-actions\"\n    directory: \"/\"\n  - package-ecosystem: \"nuget\"\n    directory: \"/\"\n"
   },
   "blobs": {
     "somi/site/brand/somi-icon-800.png": {
@@ -735,6 +736,19 @@
       }
     ],
     "rogue": [
+      {
+        "id": 9203,
+        "name": "npm_and_yarn in /docs-site for vite - Update #1727775891",
+        "path": "dynamic/dependabot/dependabot-updates",
+        "event": "dynamic",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-11-21T09:00:00Z",
+        "html_url": "https://github.com/skathio/rogue/actions/runs/9203",
+        "head_repository": {
+          "full_name": "skathio/rogue"
+        }
+      },
       {
         "id": 9201,
         "name": "github_actions in /. - Update #12",

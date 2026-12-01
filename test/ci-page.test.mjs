@@ -213,10 +213,10 @@ test('with nothing failing and every read working the page says so above the as-
   const { ci } = fixtureBuild({ runs: allGreen() });
   const t = text(ci);
   const nothing = t.indexOf('Nothing is failing on the default branches.');
-  const asOf = t.search(/As of .+?, rebuilt hourly\./);
+  const asOf = t.search(/As of .+?\. Rebuilt on an hourly GitHub schedule/);
   assert.ok(nothing >= 0, t);
   assert.ok(asOf > nothing, 'the as-of line comes after the all-clear');
-  assert.match(ci, /As of <time datetime="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z" data-local>[^<]+<\/time>, rebuilt hourly\./);
+  assert.match(ci, /As of <time datetime="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z" data-local data-age>[^<]+<\/time>\. Rebuilt on an hourly GitHub schedule, which GitHub can delay by hours, and after a project release\./);
   assert.equal(bodyRows(ci).length, 0);
   assert.ok(!/<table\b/.test(ci));
 });
