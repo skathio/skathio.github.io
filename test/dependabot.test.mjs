@@ -1,14 +1,17 @@
 // Dependabot update failures on /ci/: when one clears. A failed update clears when a later run for
 // the same ecosystem and directory passes, or when the repo's .github/dependabot.yml no longer
-// lists that ecosystem and directory and the directory is gone from the repo, because then no
-// job, version or security, runs there again. Security updates need no config entry, so a
-// directory that still exists keeps its row. Every doubt about the
-// config keeps the row. The cases come from rogue on 30 Nov 2026: its docs-site/ was removed with
-// its npm entry, and the failed "npm_and_yarn in /docs-site for vite" update stayed on the page.
+// lists that ecosystem and directory and the directory is gone from the repo or holds none of the
+// ecosystem's manifests, because then no job, version or security, runs there again. Security
+// updates need no config entry, so a directory that still holds a manifest keeps its row. Every
+// doubt about the config keeps the row. The cases come from rogue on 30 Nov 2026: its docs-site/
+// was removed with its npm entry, and the failed "npm_and_yarn in /docs-site for vite" update
+// stayed on the page; and from hashira on 3 Dec 2026: its npm pins moved from
+// .github/actions/quality-gate/ to deps/quality-gate/, the action stayed, and the failed
+// "npm_and_yarn in /.github/actions/quality-gate" update stayed on the page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { collectRuns } from '../src/collect.mjs';
-import { parseUpdates, stillConfigured, normDir, dirsGone } from '../src/dependabot.mjs';
+import { parseUpdates, stillConfigured, normDir, manifestsGone } from '../src/dependabot.mjs';
 
 const ORG = 'skathio';
 const PATH = 'dynamic/dependabot/dependabot-updates';
@@ -66,8 +69,11 @@ const file = (text) => ({ encoding: 'base64', content: Buffer.from(text).toStrin
 
 // config: the dependabot.yml answer (a string, an answer object, an Error to throw, or undefined
 // for a 404); yaml: the same for dependabot.yaml; present: the repo paths that exist (any other
-// is a 404), or an Error every directory lookup throws.
+// is a 404) each listing a package.json, an object from path to its listing, or an Error every
+// directory lookup throws.
+const NPM_DIR = [{ name: 'package.json', type: 'file' }, { name: 'src', type: 'dir' }];
 async function read(runs, { config, yaml, present = [] } = {}) {
+  const listings = Array.isArray(present) ? Object.fromEntries(present.map((d) => [d, NPM_DIR])) : present;
   const paths = [];
   const answer = (a) => {
     if (a instanceof Error) throw a;
@@ -81,7 +87,8 @@ async function read(runs, { config, yaml, present = [] } = {}) {
       if (p === CONFIG) return answer(config);
       if (p === CONFIG_YAML) return answer(yaml);
       if (present instanceof Error) throw present;
-      if (present.some((d) => p === `/repos/${ORG}/rogue/contents/${d}`)) return [];
+      const dir = p.startsWith(`/repos/${ORG}/rogue/contents/`) && p.slice(`/repos/${ORG}/rogue/contents/`.length);
+      if (dir && Object.hasOwn(listings, dir)) return listings[dir];
       if (allow404) return null;
       throw new Error(`no answer for ${p}`);
     },
@@ -150,17 +157,88 @@ test('a directory lookup that fails counts as present', async () => {
   assert.equal((await read(ROGUE_RUNS(), { config: ROGUE_NOW, present: new Error('HTTP 500') })).failing.length, 1);
 });
 
-test('dirsGone looks up each directory once, encoded, and refuses names it cannot look up safely', async () => {
+test('manifestsGone looks up each directory once, encoded, and refuses names it cannot look up safely', async () => {
   const paths = [];
   const client = { json: async (p) => { paths.push(p); return null; } };
-  assert.equal(await dirsGone(client, ORG, 'rogue', ['/docs-site', '/a/@b+c']), true);
+  const npm = (dirs) => ({ ecosystem: 'npm_and_yarn', dirs });
+  assert.equal(await manifestsGone(client, ORG, 'rogue', npm(['/docs-site', '/a/@b+c'])), true);
   assert.deepEqual(paths, [`/repos/${ORG}/rogue/contents/docs-site`, `/repos/${ORG}/rogue/contents/a/%40b%2Bc`]);
   for (const dirs of [[], ['/'], ['/a/../b'], ['/a/./b'], ['/a b'], ['/a?x=1'], ['/a#b'], ['/a%2e'], ['//a'], [`/${'a'.repeat(256)}`], Array.from({ length: 11 }, (_, i) => `/d${i}`), null, 'docs-site']) {
     paths.length = 0;
-    assert.equal(await dirsGone(client, ORG, 'rogue', dirs), false, JSON.stringify(dirs));
+    assert.equal(await manifestsGone(client, ORG, 'rogue', npm(dirs)), false, JSON.stringify(dirs));
     assert.ok(!paths.some((p) => /\.\.|[ ?#%]/.test(p)), JSON.stringify(paths));
   }
-  assert.equal(await dirsGone(client, ORG, 'rogue', Array.from({ length: 10 }, (_, i) => `/d${i}`)), true, 'ten is the limit');
+  assert.equal(await manifestsGone(client, ORG, 'rogue', npm(Array.from({ length: 10 }, (_, i) => `/d${i}`))), true, 'ten is the limit');
+  assert.equal(await manifestsGone(client, ORG, 'rogue', null), false);
+  assert.equal(await manifestsGone(client, ORG, 'rogue', {}), false);
+});
+
+// hashira on 3 Dec 2026: the npm entry moved to /deps/quality-gate; the action's folder stayed.
+const HASHIRA_NOW = `${ROGUE_NOW}
+  - package-ecosystem: "npm"
+    directory: "/deps/quality-gate"
+    schedule:
+      interval: "weekly"
+`;
+const QG = '.github/actions/quality-gate';
+const QG_NOW = [{ name: 'action.yml', type: 'file' }, { name: 'lib', type: 'dir' }];
+const QG_RUNS = () => [
+  run(40, 'npm_and_yarn in /deps/quality-gate - Update #1742832271', 'success'),
+  run(36, 'npm_and_yarn in /.github/actions/quality-gate - Update #1733097809'),
+];
+
+test('hashira: a failed update clears once its directory is unlisted and holds no npm manifest, though the directory stays', async () => {
+  const { failing, unread, paths } = await read(QG_RUNS(), { config: HASHIRA_NOW, present: { [QG]: QG_NOW } });
+  assert.deepEqual(failing, []);
+  assert.deepEqual(unread, []);
+  assert.ok(paths.includes(`/repos/${ORG}/rogue/contents/.github/actions/quality-gate`));
+});
+
+test('hashira: the same failure shows while the directory still holds a package.json or a lockfile', async () => {
+  for (const name of ['package.json', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'npm-shrinkwrap.json', 'bun.lock', 'bun.lockb', 'pnpm-workspace.yaml', '.yarnrc.yml', 'Package.JSON']) {
+    const { names } = await read(QG_RUNS(), { config: HASHIRA_NOW, present: { [QG]: [...QG_NOW, { name, type: 'file' }] } });
+    assert.deepEqual(names, ['npm_and_yarn in /.github/actions/quality-gate - Update #1733097809'], name);
+  }
+});
+
+test('hashira: the same failure shows while dependabot.yml still lists the directory, manifest or not', async () => {
+  const config = `${HASHIRA_NOW}  - package-ecosystem: npm\n    directory: /.github/actions/quality-gate\n`;
+  assert.equal((await read(QG_RUNS(), { config, present: { [QG]: QG_NOW } })).failing.length, 1);
+});
+
+test('a listing that is not a plain list of named entries, or may be cut, counts as holding a manifest', async () => {
+  const many = Array.from({ length: 1000 }, (_, i) => ({ name: `f${i}`, type: 'file' }));
+  for (const listing of [{ name: 'quality-gate', type: 'file' }, [{ type: 'file' }], [null], ['package.json'], [{ name: 7 }], many, 'x', 0]) {
+    assert.equal((await read(QG_RUNS(), { config: HASHIRA_NOW, present: { [QG]: listing } })).failing.length, 1, JSON.stringify(listing).slice(0, 60));
+  }
+  assert.deepEqual((await read(QG_RUNS(), { config: HASHIRA_NOW, present: { [QG]: many.slice(1) } })).failing, [], '999 entries is a full listing');
+  assert.deepEqual((await read(QG_RUNS(), { config: HASHIRA_NOW, present: { [QG]: [] } })).failing, [], 'an empty folder holds nothing');
+});
+
+test('only ecosystems whose job reads the directory alone clear on a missing manifest', async () => {
+  // github_actions and nuget scan beneath the directory they name, so only its removal clears them.
+  for (const name of ['nuget in /bench/A - Update #1', 'github_actions in /bench/A - Update #1', 'pip in /bench/A - Update #1']) {
+    assert.equal((await read([run(30, name)], { config: HASHIRA_NOW, present: { 'bench/A': [] } })).failing.length, 1, name);
+    assert.deepEqual((await read([run(30, name)], { config: HASHIRA_NOW })).failing, [], `${name}: gone`);
+  }
+  const known = [['go_modules', 'go.mod'], ['go_modules', 'go.work'], ['cargo', 'Cargo.toml'], ['composer', 'composer.json']];
+  for (const [eco, manifest] of known) {
+    const runs = [run(30, `${eco} in /bench/A - Update #1`)];
+    assert.deepEqual((await read(runs, { config: HASHIRA_NOW, present: { 'bench/A': [{ name: 'README.md' }] } })).failing, [], eco);
+    assert.equal((await read(runs, { config: HASHIRA_NOW, present: { 'bench/A': [{ name: manifest }] } })).failing.length, 1, `${eco} with ${manifest}`);
+  }
+});
+
+test('an npm manifest does not keep another ecosystem\'s row, nor the other way round', async () => {
+  const listing = { 'bench/A': [{ name: 'go.mod' }] };
+  assert.deepEqual((await read([run(30, 'npm_and_yarn in /bench/A - Update #1')], { config: HASHIRA_NOW, present: listing })).failing, []);
+  assert.equal((await read([run(30, 'go_modules in /bench/A - Update #1')], { config: HASHIRA_NOW, present: listing })).failing.length, 1);
+});
+
+test('a multi-directory npm job clears only when every directory is gone or holds no manifest', async () => {
+  const runs = [run(30, 'npm_and_yarn in /a, /b - Update #1')];
+  assert.deepEqual((await read(runs, { config: HASHIRA_NOW, present: { a: [] } })).failing, []);
+  assert.equal((await read(runs, { config: HASHIRA_NOW, present: { a: [], b: NPM_DIR } })).failing.length, 1);
 });
 
 test('directories lists and globs count as configured', async () => {

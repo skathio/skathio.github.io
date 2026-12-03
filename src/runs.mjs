@@ -5,12 +5,12 @@
 // A failure is resolved when a later run of the same workflow on the default branch passes, so
 // there is no age cutoff. A failed Dependabot update is also resolved once the repo's
 // dependabot.yml no longer lists its ecosystem and directory and the directory is gone from the
-// repo: that job never runs again. Pull request runs and runs from other repositories never
+// repo or holds none of that ecosystem's manifests: that job never runs again. Pull request runs and runs from other repositories never
 // count: they say nothing about the default branch. Names are untrusted: they are cut here and
 // escaped again in render.
 
 import { cut, visible } from './pulls.mjs';
-import { dependabotUpdates, dirsGone, normDir, stillConfigured } from './dependabot.mjs';
+import { dependabotUpdates, manifestsGone, normDir, stillConfigured } from './dependabot.mjs';
 
 const RUN_LIMIT = 100;
 const EVENTS = new Set(['push', 'schedule', 'workflow_dispatch', 'repository_dispatch', 'dynamic', 'workflow_run', 'release']);
@@ -124,9 +124,9 @@ function groupRuns(runs, org, repo) {
 const hasFile = (group) => group[0].run.event !== 'dynamic';
 
 // A failed Dependabot update that can never run again: its ecosystem and directory are not in the
-// config, and its directories are gone from the repo.
+// config, and its directories are gone from the repo or hold none of its manifests.
 const deadUpdate = async ({ client, org, repo }, updates, job) => Boolean(job)
-  && !stillConfigured(updates, job) && dirsGone(client, org, repo, job.dirs);
+  && !stillConfigured(updates, job) && manifestsGone(client, org, repo, job);
 
 // The workflow list and the Dependabot config are read only when a group they speak for is
 // failing, so a green repo costs no read.

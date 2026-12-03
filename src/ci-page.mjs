@@ -45,7 +45,7 @@ export function renderCiPage({ org, projects, runs, readAt }) {
   return `${top({ org, title: `CI · ${org}`, description: `Unresolved workflow failures on the default branches of the projects by ${org}.`, up: '../', hasReleases: Boolean(timeline(projects)), current: 'ci' })}
 <div class="wrap">
 <section id="ci" class="first"><p class="eyebrow">CI</p><h2>Failing on the default branch</h2>
-<p class="sub">Workflows in the public projects on the <a href="../">homepage</a> that failed on the default branch and have not passed since, from the last 100 runs. Pull request runs are left out. A cancelled or skipped run does not clear a failure; only a passing run does, or, for a Dependabot update, its directory leaving dependabot.yml and the repo.</p>
+<p class="sub">Workflows in the public projects on the <a href="../">homepage</a> that failed on the default branch and have not passed since, from the last 100 runs. Pull request runs are left out. A cancelled or skipped run does not clear a failure; only a passing run does, or, for a Dependabot update, its directory leaving dependabot.yml and the repo. An npm, Go, Cargo or Composer update also clears when its directory leaves dependabot.yml and no longer holds that ecosystem's manifest.</p>
 ${ciBody(runs, readAt, names, org)}
 </section>
 <footer><p>${esc(org)} · Read from GitHub at build time · <a href="../">Back to the homepage</a></p></footer>
