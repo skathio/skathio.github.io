@@ -181,18 +181,43 @@ const GLOB = /[*?[\]{}]/;
 const SEGMENT = /^[A-Za-z0-9._@+-]{1,255}$/;
 const MAX_DIRS = 10;
 
-// True only when every directory the job names is gone from the default branch: no update job,
-// version or security, can run there again. Security updates run without a config entry, so an
-// unlisted directory that still exists keeps its row. The root always exists. Any name this
-// cannot look up safely, or a failed read, counts as present.
-export async function dirsGone(client, org, repo, dirs) {
+// The files an ecosystem's update job needs in the directory it names, for the ecosystems whose
+// job reads that directory alone. Others (github_actions and nuget scan beneath it, pip reads
+// requirements folders) are not here, so only their directory leaving the repo can clear them.
+// Lockfiles and workspace files count too: a stray one keeps the row, which is the safe side.
+const MANIFESTS = new Map([
+  ['npm_and_yarn', ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.yarnrc.yml', 'bun.lock', 'bun.lockb']],
+  ['go_modules', ['go.mod', 'go.sum', 'go.work']],
+  ['cargo', ['cargo.toml', 'cargo.lock']],
+  ['composer', ['composer.json', 'composer.lock']],
+]);
+// The contents API lists at most 1000 entries; a listing that long may be cut, so proves nothing.
+const MAX_LISTING = 1000;
+
+// Whether one looked-up directory still gives the job something to update: a 404 does not; a
+// listing does only if it holds one of the ecosystem's manifests. Anything else (a file, an odd
+// entry, a cut listing, an ecosystem with no known manifests) counts as yes.
+function holdsManifest(res, manifests) {
+  if (res === null) return false;
+  if (!manifests || !Array.isArray(res) || res.length >= MAX_LISTING) return true;
+  return res.some((e) => typeof e?.name !== 'string' || manifests.includes(e.name.toLowerCase()));
+}
+
+// True only when no update job, version or security, can run for this ecosystem in any directory
+// the job names: each is gone from the default branch, or holds none of the ecosystem's manifests.
+// Security updates run without a config entry, so an unlisted directory that still holds a
+// manifest keeps its row. The root always counts as holding one. Any name this cannot look up
+// safely, or a failed read, counts as holding one.
+export async function manifestsGone(client, org, repo, job) {
+  const dirs = job?.dirs;
   if (!Array.isArray(dirs) || !dirs.length || dirs.length > MAX_DIRS) return false;
+  const manifests = MANIFESTS.get(job.ecosystem);
   for (const dir of dirs) {
     const segments = String(dir).split('/').slice(1);
     if (dir === '/' || !segments.every((s) => SEGMENT.test(s) && s !== '.' && s !== '..')) return false;
     try {
       const res = await client.json(`/repos/${org}/${repo}/contents/${segments.map(encodeURIComponent).join('/')}`, { allow404: true });
-      if (res !== null) return false;
+      if (holdsManifest(res, manifests)) return false;
     } catch {
       return false;
     }

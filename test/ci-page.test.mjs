@@ -264,3 +264,8 @@ test('the public feed keeps its shape: no run data in projects.json', () => {
   assert.deepEqual(Object.keys(feed).sort(), ['generatedAt', 'org', 'projects']);
   assert.ok(!JSON.stringify(feed).includes('actions/runs'));
 });
+
+test('the page says when a Dependabot update clears, and for which ecosystems the manifest rule holds', () => {
+  const { ci } = fixtureBuild();
+  assert.match(text(ci), /for a Dependabot update, its directory leaving dependabot\.yml and the repo\. An npm, Go, Cargo or Composer update also clears when its directory leaves dependabot\.yml and no longer holds that ecosystem's manifest\./);
+});
